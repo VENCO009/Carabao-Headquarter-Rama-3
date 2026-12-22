@@ -29,6 +29,15 @@
   th, td { padding: 8px 12px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
   th { position: sticky; top: 0; background: var(--head); color: var(--head-text); font-weight: 600; }
   tbody tr:nth-child(even) { background: var(--stripe); }
+  .sum { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+  .count { font-size: .85rem; color: var(--muted); margin-bottom: 6px; }
+  .badge { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: .82rem; background: var(--stripe); border: 1px solid var(--line); }
+  .s-complete { color: #1a7f4b; border-color: #1a7f4b; }
+  .s-overdue { color: #b42318; border-color: #b42318; }
+  .s-behind-plan { color: #b54708; border-color: #b54708; }
+  .s-on-track { color: #175cd3; border-color: #175cd3; }
+  .s-upcoming, .s-no-finish-date { color: var(--muted); }
+  @media (prefers-color-scheme: dark) { .s-complete { color: #4cc38a; border-color: #4cc38a; } .s-overdue { color: #f97066; border-color: #f97066; } .s-behind-plan { color: #fdb022; border-color: #fdb022; } .s-on-track { color: #84adff; border-color: #84adff; } }
   #msg { padding: 24px; color: var(--muted); }
 </style>
 </head>
@@ -44,6 +53,8 @@
   </div>
 </header>
 
+<div id="summary" class="sum"></div>
+<div class="count" id="count"></div>
 <div class="wrap"><div id="msg">กำลังโหลดข้อมูล…</div><table id="tbl" hidden></table></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -54,7 +65,11 @@ const CONFIG = {
   // หรือใช้ลิงก์ส่งออก Google Sheets เป็น xlsx:
   // "https://docs.google.com/spreadsheets/d/<SHEET_ID>/export?format=xlsx"
   fileUrl: "data.xlsx",
-  refreshSeconds: 30   // ความถี่ในการดึงข้อมูลใหม่
+  refreshSeconds: 30,  // ความถี่ในการดึงข้อมูลใหม่
+  sheet: "Schedule Plan (Calc)",  // ชีตที่ต้องการแสดง (ว่างไว้ = ชีตแรก)
+  headerRow: 7,                   // แถวที่เป็นหัวตาราง (นับจาก 1)
+  columns: ["Location", "Floor", "Package", "Done %", "Start date", "Finish date",
+            "Activity", "Planned %", "Variance (pts)", "Status"]  // คอลัมน์ที่แสดง
 };
 // ==========================
 
@@ -69,7 +84,7 @@ async function load() {
     if (!res.ok) throw new Error("HTTP " + res.status);
     wb = XLSX.read(await res.arrayBuffer(), { type: "array" });
 
-    const current = $("sheet").value;
+    const current = $("sheet").value || CONFIG.sheet;
     $("sheet").innerHTML = wb.SheetNames.map(n => `<option>${esc(n)}</option>`).join("");
     if (wb.SheetNames.includes(current)) $("sheet").value = current;
 
@@ -83,16 +98,36 @@ async function load() {
 
 function render() {
   const ws = wb.Sheets[$("sheet").value];
-  const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: false });
+  const all = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "", raw: false });
+  const hr = ($("sheet").value === CONFIG.sheet ? CONFIG.headerRow : 1) - 1;
+  const head = all[hr] || [];
   const q = $("search").value.trim().toLowerCase();
-  if (!rows.length) { $("tbl").hidden = true; $("msg").hidden = false; $("msg").textContent = "ชีตนี้ไม่มีข้อมูล"; return; }
+  if (!head.length) { $("tbl").hidden = true; $("msg").hidden = false; $("msg").textContent = "ชีตนี้ไม่มีข้อมูล"; return; }
 
-  const [head, ...body] = rows;
-  const shown = q ? body.filter(r => r.some(c => String(c).toLowerCase().includes(q))) : body;
+  // เลือกเฉพาะคอลัมน์ที่ตั้งไว้ (ถ้าเป็นชีตอื่นจะแสดงทุกคอลัมน์)
+  let idx = head.map((_, i) => i).filter(i => String(head[i]).trim() !== "");
+  if ($("sheet").value === CONFIG.sheet && CONFIG.columns) {
+    idx = CONFIG.columns.map(n => head.findIndex(h => String(h).trim() === n)).filter(i => i >= 0);
+  }
+  // ตัดแถวว่างทิ้ง
+  const body = all.slice(hr + 1).filter(r => idx.some(i => String(r[i] ?? "").trim() !== ""));
+  const shown = q ? body.filter(r => idx.some(i => String(r[i] ?? "").toLowerCase().includes(q))) : body;
+
+  const stIdx = idx.find(i => String(head[i]).trim() === "Status");
+  const cell = (r, i) => {
+    const v = esc(r[i] ?? "");
+    return i === stIdx && v ? `<td><span class="badge s-${v.toLowerCase().replace(/[^a-z]+/g, "-")}">${v}</span></td>` : `<td>${v}</td>`;
+  };
   $("tbl").innerHTML =
-    "<thead><tr>" + head.map(h => `<th>${esc(h)}</th>`).join("") + "</tr></thead><tbody>" +
-    shown.map(r => "<tr>" + head.map((_, i) => `<td>${esc(r[i] ?? "")}</td>`).join("") + "</tr>").join("") +
-    "</tbody>";
+    "<thead><tr>" + idx.map(i => `<th>${esc(head[i])}</th>`).join("") + "</tr></thead><tbody>" +
+    shown.map(r => "<tr>" + idx.map(i => cell(r, i)).join("") + "</tr>").join("") + "</tbody>";
+
+  // สรุปจำนวนตามสถานะ
+  const sum = {};
+  if (stIdx !== undefined) body.forEach(r => { const k = r[stIdx]; if (k) sum[k] = (sum[k] || 0) + 1; });
+  $("summary").innerHTML = Object.entries(sum).map(([k, n]) =>
+    `<span class="badge s-${esc(k).toLowerCase().replace(/[^a-z]+/g, "-")}">${esc(k)} ${n}</span>`).join(" ");
+  $("count").textContent = shown.length + " / " + body.length + " แถว";
   $("msg").hidden = true; $("tbl").hidden = false;
 }
 
@@ -106,5 +141,9 @@ $("reload").onclick = load;
 load();
 setInterval(load, CONFIG.refreshSeconds * 1000);
 </script>
+
+<style>#__nav{position:fixed;right:10px;bottom:10px;z-index:99998;display:flex;gap:4px;background:rgba(16,42,67,.92);padding:5px;border-radius:10px;font:13px "Segoe UI","Leelawadee UI",sans-serif}#__nav a{color:#fff;text-decoration:none;padding:5px 10px;border-radius:7px}#__nav a:hover{background:rgba(255,255,255,.18)}#__nav a.on{background:#f5b700;color:#102a43;font-weight:700}@media print{#__nav{display:none}}</style>
+<nav id="__nav" aria-label="เมนู"><a href="plan.html">แผนงาน</a><a href="summary.html">สรุป</a><a href="slides.html">สไลด์</a><a href="index.html">ตารางข้อมูล</a></nav>
+<script>(function(){var p=location.pathname.split("/").pop()||"index.html";document.querySelectorAll("#__nav a").forEach(function(a){if(a.getAttribute("href")===p)a.className="on"})})();</script>
 </body>
 </html>
