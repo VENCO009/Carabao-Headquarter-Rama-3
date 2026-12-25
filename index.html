@@ -65,6 +65,8 @@ const CONFIG = {
   // หรือใช้ลิงก์ส่งออก Google Sheets เป็น xlsx:
   // "https://docs.google.com/spreadsheets/d/<SHEET_ID>/export?format=xlsx"
   fileUrl: "data.xlsx",
+  // คอลัมน์ช่วยคำนวณของ Copilot ที่ซ่อนไว้ ไม่ให้รก (ลบชื่อออกจากรายการถ้าอยากเห็น)
+  hideColumns: ["Source row (Schedule)", "Start col idx", "Finish col idx (input)", "Location row (helper)", "Samart row"],
   refreshSeconds: 30,  // ความถี่ในการดึงข้อมูลใหม่
   sheet: "Schedule Plan (Calc)",  // ชีตที่ต้องการแสดง (ว่างไว้ = ชีตแรก)
   headerRow: 7,                   // แถวที่เป็นหัวตาราง (นับจาก 1)
@@ -112,12 +114,13 @@ function render() {
   head = head.slice(0, last);
   const minFill = Math.min(3, Math.ceil(head.length * 0.2));
   const body = all.slice(hi + 1).filter(r => filled(r.slice(0, last)) >= minFill);
+  const keep = head.map((h, i) => i).filter(i => !CONFIG.hideColumns.includes(String(head[i]).trim()));
 
   const q = $("search").value.trim().toLowerCase();
   const shown = q ? body.filter(r => r.some(c => String(c).toLowerCase().includes(q))) : body;
   $("tbl").innerHTML =
-    "<thead><tr>" + head.map(h => `<th>${esc(h)}</th>`).join("") + "</tr></thead><tbody>" +
-    shown.map(r => "<tr>" + head.map((_, i) => `<td>${esc(r[i] ?? "")}</td>`).join("") + "</tr>").join("") +
+    "<thead><tr>" + keep.map(i => `<th>${esc(head[i])}</th>`).join("") + "</tr></thead><tbody>" +
+    shown.map(r => "<tr>" + keep.map(i => `<td>${esc(r[i] ?? "")}</td>`).join("") + "</tr>").join("") +
     "</tbody>";
   $("msg").hidden = true; $("tbl").hidden = false;
 }
